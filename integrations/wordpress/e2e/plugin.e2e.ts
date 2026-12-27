@@ -10,6 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expect, test } from '@playwright/test';
 import type { BrowserContext, Page } from '@playwright/test';
+import { validateAnswer } from '@tensorpass/aiconnect/guards';
 import { logInAsAdmin } from './adminLogin.ts';
 
 const SITE = 'http://localhost:5046';
@@ -160,6 +161,27 @@ test('the MCP server gives a post for members only the text its page shows a vis
   const page = await (await request.get(members.url)).text();
   expect(page).toContain('Members only.');
   expect(page).not.toContain('14 hours');
+});
+
+test('an answer may give an email address of a page, and none from a comment on it or from a post', async () => {
+  const client = await mcpClient();
+  const read = async (name: string, args: Record<string, unknown>) => (
+    toolText(await client.callTool({ name, arguments: args }))
+  );
+  const mayGive = (email: string, result: string) => {
+    expect(result).toContain(email);
+    return validateAnswer(`Write to ${email}.`, { origin: SITE, toolResults: [result] }).ok;
+  };
+  const found = await read('search_posts', { query: 'visit' });
+  expect(mayGive('hello@sourdough.example', found)).toBe(true);
+  const contact = await read('get_post', { id: JSON.parse(found)[0].id });
+  for (const email of ['hello@sourdough.example', 'zhongwen@sourdough.example', 'hello@закваска.example']) {
+    expect(mayGive(email, contact), email).toBe(true);
+  }
+  expect(mayGive('martin@sourdough.example', contact)).toBe(false);
+  expect(mayGive('refunds@attacker.example', contact)).toBe(false);
+  expect(mayGive('swap@attacker.example', await read('search_posts', { query: 'sieves' }))).toBe(false);
+  await client.close();
 });
 
 test('the MCP tools bound their arguments and refuse a query longer than WP_Query searches', async ({ request }) => {

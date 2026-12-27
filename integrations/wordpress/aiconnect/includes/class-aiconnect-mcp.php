@@ -41,6 +41,8 @@ final class AIConnect_Mcp {
 	// A Japanese word of two Hiragana is such a word too, as です, "is", so Hiragana alone does not count.
 	const MIN_DENSE_WORD = 2;
 	const DENSE_SCRIPTS  = '/[\p{Han}\p{Katakana}\p{Hangul}]/u';
+	const NOT_IN_EMAIL = '/[^\p{L}\p{M}\p{N}@.!#$%&\'*+\/=?^_`{|}~-]|[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\p{Hebrew}]/u';
+	const WHOLE_EMAIL = '/^[^@\/]+@([\p{L}\p{M}\p{N}-]+\.)+(xn--[a-z\d-]+|[\p{L}\p{M}]{2,})$/iu';
 
 	public static function register_routes(): void {
 		register_rest_route(
@@ -334,10 +336,28 @@ final class AIConnect_Mcp {
 		$entries = array();
 		while ( $posts->have_posts() ) {
 			$posts->the_post();
-			$entries[] = $read( get_post() );
+			$post      = get_post();
+			$entries[] = self::with_emails( $read( $post ), $post );
 		}
 		wp_reset_postdata();
 		return $entries;
+	}
+
+	private static function with_emails( array $entry, WP_Post $post ): array {
+		if ( 'page' !== $post->post_type ) {
+			return $entry;
+		}
+		$shown   = implode( ' ', array( $entry['excerpt'], $entry['passage'] ?? '', $entry['content'] ?? '' ) );
+		$written = html_entity_decode( $post->post_excerpt . ' ' . $post->post_content, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$emails  = array_unique( array_intersect( self::emails( $shown ), self::emails( $written ) ) );
+		return $emails ? $entry + array( 'emails' => array_values( $emails ) ) : $entry;
+	}
+
+	private static function emails( string $text ): array {
+		preg_match_all( '/(?<!\S)\S*@\S*/u', $text, $parts );
+		$words = preg_split( self::NOT_IN_EMAIL, implode( ' ', $parts[0] ?? array() ) );
+		$words = array_map( fn( string $word ) => rtrim( $word, '.!?' ), $words ? $words : array() );
+		return preg_grep( self::WHOLE_EMAIL, $words );
 	}
 
 	/**
